@@ -1,8 +1,7 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { DashboardLayout } from "@/components/dashboard/layout"
-import { mockPasien } from "@/lib/mock-data"
 import type { Pasien, JenisKelamin, StatusPasien, GolonganDarah } from "@/lib/types"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -60,12 +59,46 @@ import { format, differenceInYears } from "date-fns"
 import { id } from "date-fns/locale"
 
 export default function AdminPasienPage() {
-  const [patients, setPatients] = useState<Pasien[]>(mockPasien)
+  const [patients, setPatients] = useState<Pasien[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [isSaving, setIsSaving] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [search, setSearch] = useState("")
   const [statusFilter, setStatusFilter] = useState<string>("all")
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false)
   const [selectedPatient, setSelectedPatient] = useState<Pasien | null>(null)
   const [isDetailOpen, setIsDetailOpen] = useState(false)
+
+  // ── Load data dari database saat halaman pertama dibuka ──
+  useEffect(() => {
+    const fetchPatients = async () => {
+      try {
+        setIsLoading(true)
+        const res = await fetch("/api/pasien")
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const data = await res.json()
+        // API mengembalikan tanggal sebagai string, konversi ke Date
+        const normalized = data.map((p: any) => ({
+          ...p,
+          tanggalLahir: new Date(p.tanggal_lahir ?? p.tanggalLahir),
+          createdAt: new Date(p.created_at ?? p.createdAt),
+          alergi: p.alergi ? p.alergi.split(", ").map((a: string) => a.trim()) : [],
+          // mapping nama kolom DB → nama field TypeScript
+          noRM: p.noRM ?? p.noRM,
+          namaKeluarga: p.namaKeluarga ?? p.nama_keluarga,
+          teleponKeluarga: p.teleponKeluarga ?? p.telepon_keluarga,
+          golonganDarah: p.golonganDarah ?? p.golongan_darah,
+          jenisKelamin: p.jenisKelamin ?? p.jenis_kelamin,
+        }))
+        setPatients(normalized)
+      } catch (err: any) {
+        setErrorMsg("Gagal memuat data dari database: " + err.message)
+      } finally {
+        setIsLoading(false)
+      }
+    }
+    fetchPatients()
+  }, [])
 
   // Form state
   const [formData, setFormData] = useState({
@@ -106,28 +139,54 @@ export default function AdminPasienPage() {
     return `RM-${year}-${count.toString().padStart(4, "0")}`
   }
 
-  const handleAddPatient = () => {
-    const newPatient: Pasien = {
-      id: `pasien-${Date.now()}`,
-      noRM: generateNoRM(),
-      nik: formData.nik,
-      nama: formData.nama,
-      tanggalLahir: new Date(formData.tanggalLahir),
-      jenisKelamin: formData.jenisKelamin,
-      golonganDarah: formData.golonganDarah || undefined,
-      alamat: formData.alamat,
-      telepon: formData.telepon,
-      email: formData.email || undefined,
-      pekerjaan: formData.pekerjaan || undefined,
-      namaKeluarga: formData.namaKeluarga || undefined,
-      teleponKeluarga: formData.teleponKeluarga || undefined,
-      alergi: formData.alergi ? formData.alergi.split(",").map((a) => a.trim()) : undefined,
-      status: "aktif",
-      createdAt: new Date(),
+  const handleAddPatient = async () => {
+    setIsSaving(true)
+    setErrorMsg(null)
+    try {
+      const newPatient = {
+        id: `pasien-${Date.now()}`,
+        noRM: generateNoRM(),
+        nik: formData.nik,
+        nama: formData.nama,
+        tanggalLahir: formData.tanggalLahir,
+        jenisKelamin: formData.jenisKelamin,
+        golonganDarah: formData.golonganDarah || null,
+        alamat: formData.alamat,
+        telepon: formData.telepon,
+        email: formData.email || null,
+        pekerjaan: formData.pekerjaan || null,
+        namaKeluarga: formData.namaKeluarga || null,
+        teleponKeluarga: formData.teleponKeluarga || null,
+        alergi: formData.alergi ? formData.alergi.split(",").map((a) => a.trim()) : [],
+        status: "aktif",
+      }
+
+      // ── Kirim ke API → disimpan ke MySQL ──
+      const res = await fetch("/api/pasien", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newPatient),
+      })
+
+      const result = await res.json()
+      if (!res.ok) throw new Error(result.error || "Gagal menyimpan data")
+
+      // Tambahkan ke state lokal agar tabel langsung update
+      setPatients([
+        {
+          ...newPatient,
+          tanggalLahir: new Date(formData.tanggalLahir),
+          createdAt: new Date(),
+        } as Pasien,
+        ...patients,
+      ])
+      setIsAddDialogOpen(false)
+      resetForm()
+    } catch (err: any) {
+      setErrorMsg("Error: " + err.message)
+    } finally {
+      setIsSaving(false)
     }
-    setPatients([newPatient, ...patients])
-    setIsAddDialogOpen(false)
-    resetForm()
   }
 
   const resetForm = () => {
@@ -330,13 +389,20 @@ export default function AdminPasienPage() {
                 <DialogClose asChild>
                   <Button variant="outline">Batal</Button>
                 </DialogClose>
-                <Button onClick={handleAddPatient} disabled={!formData.nama || !formData.nik || !formData.tanggalLahir || !formData.alamat || !formData.telepon}>
-                  Simpan
+                <Button onClick={handleAddPatient} disabled={!formData.nama || !formData.nik || !formData.tanggalLahir || !formData.alamat || !formData.telepon || isSaving}>
+                  {isSaving ? "Menyimpan..." : "Simpan"}
                 </Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
         </div>
+
+        {/* Error Banner */}
+        {errorMsg && (
+          <div className="rounded-md bg-destructive/15 px-4 py-3 text-sm text-destructive">
+            {errorMsg}
+          </div>
+        )}
 
         {/* Stats Cards */}
         <div className="grid gap-4 sm:grid-cols-3">
@@ -414,13 +480,19 @@ export default function AdminPasienPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredPatients.length === 0 ? (
+                {isLoading ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                      Memuat data dari database...
+                    </TableCell>
+                  </TableRow>
+                ) : filteredPatients.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} className="h-24 text-center">
                       Tidak ada data pasien
                     </TableCell>
                   </TableRow>
-                ) : (
+                  ) : (
                   filteredPatients.map((patient) => (
                     <TableRow key={patient.id}>
                       <TableCell className="font-mono text-sm">{patient.noRM}</TableCell>

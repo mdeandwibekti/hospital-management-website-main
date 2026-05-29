@@ -2,7 +2,6 @@
 
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react"
 import type { User, UserRole } from "./types"
-import { mockUsers } from "./mock-data"
 
 interface AuthContextType {
   user: User | null
@@ -21,36 +20,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
-    // Check localStorage for existing session
+    // Memeriksa localStorage untuk sesi login aktif saat halaman dimuat/refresh
     const stored = localStorage.getItem(STORAGE_KEY)
     if (stored) {
       try {
         const parsed = JSON.parse(stored)
-        const foundUser = mockUsers.find((u) => u.id === parsed.id)
-        if (foundUser) {
-          setUser(foundUser)
-        }
+        setUser(parsed) // Mengembalikan objek user penuh yang disimpan sebelumnya
       } catch {
         localStorage.removeItem(STORAGE_KEY)
       }
     }
     setIsLoading(false)
-  }, [])
+  }, []) // <--- ✅ Bagian typo 'lock' sudah dihapus dengan benar di sini
 
   const login = async (email: string, password: string): Promise<boolean> => {
-    // Simulate API delay
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    
-    // For demo purposes, any password works
-    // In real app, you'd validate against a backend
-    const foundUser = mockUsers.find((u) => u.email.toLowerCase() === email.toLowerCase())
-    
-    if (foundUser && password.length >= 1) {
-      setUser(foundUser)
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ id: foundUser.id }))
-      return true
+    try {
+      // Mengirim email & password ke API Route backend MySQL
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ email, password }),
+      })
+
+      if (response.ok) {
+        const data = await response.json()
+        
+        // Simpan data user hasil database ke state global dan localStorage
+        setUser(data.user)
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(data.user))
+        return true
+      } else {
+        const errorData = await response.json()
+        console.error("Gagal Login:", errorData.error)
+        return false
+      }
+    } catch (error) {
+      console.error("Error Jaringan saat Login:", error)
+      return false
     }
-    return false
   }
 
   const logout = () => {
@@ -58,12 +67,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem(STORAGE_KEY)
   }
 
-  const switchRole = (role: UserRole) => {
-    // For demo purposes - allows switching between roles
-    const userWithRole = mockUsers.find((u) => u.role === role)
-    if (userWithRole) {
-      setUser(userWithRole)
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ id: userWithRole.id }))
+  const switchRole = async (role: UserRole) => {
+    // Membantu proses perpindahan role secara dinamis langsung dari basis data riil
+    try {
+      const response = await fetch("/api/users")
+      if (response.ok) {
+        const usersList: User[] = await response.json()
+        const userWithRole = usersList.find((u) => u.role === role)
+        if (userWithRole) {
+          setUser(userWithRole)
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(userWithRole))
+        }
+      }
+    } catch (error) {
+      console.error("Gagal beralih hak akses:", error)
     }
   }
 
@@ -82,7 +99,7 @@ export function useAuth() {
   return context
 }
 
-// Demo credentials helper
+// Akun pembantu pengisian demo (Tetap disesuaikan dengan isi tabel users MySQL Workbench Anda)
 export const demoCredentials = [
   { role: "admin", email: "admin@simrs.id", password: "admin123" },
   { role: "dokter", email: "ahmad.yusuf@simrs.id", password: "dokter123" },

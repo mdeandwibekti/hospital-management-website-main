@@ -1,9 +1,8 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { DashboardLayout } from "@/components/dashboard/layout"
-import { mockAppointments, mockPasien, mockUsers, getPasienById, getUserById, getDokter } from "@/lib/mock-data"
-import type { Appointment, StatusAppointment } from "@/lib/types"
+import type { StatusAppointment } from "@/lib/types"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
@@ -43,20 +42,54 @@ import {
   Calendar,
   Clock,
   CheckCircle,
-  XCircle,
   Hourglass,
+  Trash2,
+  AlertCircle,
 } from "lucide-react"
 import { format, isToday, isTomorrow } from "date-fns"
 import { id } from "date-fns/locale"
 
+interface Appointment {
+  id: string
+  pasien_id: string
+  pasien_nama: string
+  noRM: string
+  dokter_id: string
+  dokter_nama: string
+  spesialisasi: string
+  tanggal: string
+  waktu_mulai: string
+  waktu_selesai: string
+  keluhan: string
+  status: StatusAppointment
+  catatan?: string
+  created_at?: string
+}
+
+interface Pasien {
+  id: string
+  noRM: string
+  nama: string
+}
+
+interface Dokter {
+  id: string
+  nama: string
+  spesialisasi: string
+  role: string
+}
+
 export default function AdminAppointmentPage() {
-  const [appointments, setAppointments] = useState<Appointment[]>(mockAppointments)
+  const [appointments, setAppointments] = useState<Appointment[]>([])
+  const [pasienList, setPasienList] = useState<Pasien[]>([])
+  const [dokterList, setDokterList] = useState<Dokter[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [isSaving, setIsSaving] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [search, setSearch] = useState("")
   const [statusFilter, setStatusFilter] = useState<string>("all")
   const [dateFilter, setDateFilter] = useState<string>("all")
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false)
-
-  const dokterList = getDokter()
 
   // Form state
   const [formData, setFormData] = useState({
@@ -67,29 +100,62 @@ export default function AdminAppointmentPage() {
     keluhan: "",
   })
 
+  // Fetch appointments dan data pendukung
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        setIsLoading(true)
+        setErrorMsg(null)
+
+        // Fetch appointments
+        const aptRes = await fetch("/api/appointment")
+        if (!aptRes.ok) throw new Error("Gagal mengambil appointment")
+        const aptData = await aptRes.json()
+        setAppointments(aptData)
+
+        // Fetch pasien
+        const pasienRes = await fetch("/api/pasien")
+        if (!pasienRes.ok) throw new Error("Gagal mengambil data pasien")
+        const pasienData = await pasienRes.json()
+        setPasienList(pasienData)
+
+        // Fetch staff dan filter dokter
+        const staffRes = await fetch("/api/staff")
+        if (!staffRes.ok) throw new Error("Gagal mengambil data dokter")
+        const staffData = await staffRes.json()
+        const dokterData = staffData.filter((s: any) => s.role === "dokter")
+        setDokterList(dokterData)
+      } catch (err: any) {
+        setErrorMsg("Error: " + err.message)
+      } finally {
+        setIsLoading(false)
+      }
+    }
+
+    fetchData()
+  }, [])
+
   const filteredAppointments = useMemo(() => {
     return appointments.filter((a) => {
-      const pasien = getPasienById(a.pasienId)
-      const dokter = getUserById(a.dokterId)
       const matchSearch =
-        pasien?.nama.toLowerCase().includes(search.toLowerCase()) ||
-        dokter?.nama.toLowerCase().includes(search.toLowerCase()) ||
+        a.pasien_nama?.toLowerCase().includes(search.toLowerCase()) ||
+        a.dokter_nama?.toLowerCase().includes(search.toLowerCase()) ||
         a.keluhan.toLowerCase().includes(search.toLowerCase())
       const matchStatus = statusFilter === "all" || a.status === statusFilter
-      
+
       let matchDate = true
+      const aptDate = new Date(a.tanggal)
       if (dateFilter === "today") {
-        matchDate = isToday(a.tanggal)
+        matchDate = isToday(aptDate)
       } else if (dateFilter === "tomorrow") {
-        matchDate = isTomorrow(a.tanggal)
+        matchDate = isTomorrow(aptDate)
       }
-      
+
       return matchSearch && matchStatus && matchDate
     }).sort((a, b) => {
-      // Sort by date and time
-      const dateCompare = a.tanggal.getTime() - b.tanggal.getTime()
+      const dateCompare = new Date(a.tanggal).getTime() - new Date(b.tanggal).getTime()
       if (dateCompare !== 0) return dateCompare
-      return a.waktuMulai.localeCompare(b.waktuMulai)
+      return a.waktu_mulai.localeCompare(b.waktu_mulai)
     })
   }, [appointments, search, statusFilter, dateFilter])
 
@@ -98,31 +164,93 @@ export default function AdminAppointmentPage() {
     menunggu: appointments.filter((a) => a.status === "menunggu").length,
     berlangsung: appointments.filter((a) => a.status === "berlangsung").length,
     selesai: appointments.filter((a) => a.status === "selesai").length,
-    hariIni: appointments.filter((a) => isToday(a.tanggal)).length,
+    hariIni: appointments.filter((a) => isToday(new Date(a.tanggal))).length,
   }), [appointments])
-
-  const handleAddAppointment = () => {
-    const newAppointment: Appointment = {
-      id: `apt-${Date.now()}`,
-      pasienId: formData.pasienId,
-      dokterId: formData.dokterId,
-      tanggal: new Date(formData.tanggal),
-      waktuMulai: formData.waktuMulai,
-      waktuSelesai: calculateEndTime(formData.waktuMulai),
-      keluhan: formData.keluhan,
-      status: "menunggu",
-      createdAt: new Date(),
-    }
-    setAppointments([newAppointment, ...appointments])
-    setIsAddDialogOpen(false)
-    resetForm()
-  }
 
   const calculateEndTime = (startTime: string): string => {
     const [hours, minutes] = startTime.split(":").map(Number)
     const endMinutes = minutes + 30
     const endHours = hours + Math.floor(endMinutes / 60)
     return `${endHours.toString().padStart(2, "0")}:${(endMinutes % 60).toString().padStart(2, "0")}`
+  }
+
+  const handleAddAppointment = async () => {
+    if (!formData.pasienId || !formData.dokterId || !formData.tanggal || !formData.waktuMulai || !formData.keluhan) {
+      setErrorMsg("Semua field harus diisi")
+      return
+    }
+
+    setIsSaving(true)
+    setErrorMsg(null)
+    try {
+      const res = await fetch("/api/appointment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: `apt-${Date.now()}`,
+          pasienId: formData.pasienId,
+          dokterId: formData.dokterId,
+          tanggal: formData.tanggal,
+          waktuMulai: formData.waktuMulai,
+          waktuSelesai: calculateEndTime(formData.waktuMulai),
+          keluhan: formData.keluhan,
+          status: "menunggu",
+        }),
+      })
+
+      const result = await res.json()
+      if (!res.ok) throw new Error(result.error || "Gagal membuat appointment")
+
+      // Fetch ulang data
+      const aptRes = await fetch("/api/appointment")
+      const aptData = await aptRes.json()
+      setAppointments(aptData)
+
+      setIsAddDialogOpen(false)
+      resetForm()
+    } catch (err: any) {
+      setErrorMsg("Error: " + err.message)
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const handleUpdateStatus = async (appointmentId: string, newStatus: StatusAppointment) => {
+    try {
+      const res = await fetch(`/api/appointment/${appointmentId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: newStatus }),
+      })
+
+      if (!res.ok) throw new Error("Gagal update status")
+
+      // Fetch ulang data
+      const aptRes = await fetch("/api/appointment")
+      const aptData = await aptRes.json()
+      setAppointments(aptData)
+    } catch (err: any) {
+      setErrorMsg("Error: " + err.message)
+    }
+  }
+
+  const handleDelete = async (appointmentId: string) => {
+    if (!confirm("Yakin ingin menghapus appointment ini?")) return
+
+    try {
+      const res = await fetch(`/api/appointment/${appointmentId}`, {
+        method: "DELETE",
+      })
+
+      if (!res.ok) throw new Error("Gagal menghapus appointment")
+
+      // Fetch ulang data
+      const aptRes = await fetch("/api/appointment")
+      const aptData = await aptRes.json()
+      setAppointments(aptData)
+    } catch (err: any) {
+      setErrorMsg("Error: " + err.message)
+    }
   }
 
   const resetForm = () => {
@@ -133,12 +261,6 @@ export default function AdminAppointmentPage() {
       waktuMulai: "",
       keluhan: "",
     })
-  }
-
-  const updateStatus = (id: string, newStatus: StatusAppointment) => {
-    setAppointments(appointments.map((a) =>
-      a.id === id ? { ...a, status: newStatus } : a
-    ))
   }
 
   const getStatusBadge = (status: StatusAppointment) => {
@@ -154,7 +276,8 @@ export default function AdminAppointmentPage() {
     }
   }
 
-  const getDateLabel = (date: Date) => {
+  const getDateLabel = (dateStr: string) => {
+    const date = new Date(dateStr)
     if (isToday(date)) return "Hari Ini"
     if (isTomorrow(date)) return "Besok"
     return format(date, "dd MMM yyyy", { locale: id })
